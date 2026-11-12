@@ -129,6 +129,10 @@ Parameter -> ForwardMap -> Likelihood / Density -> Sampler
 The DART benchmarks and plotting command are documented in
 [`benchmarks/README.md`](benchmarks/README.md).
 
+The dissertation figure scripts and figure-by-figure commands are in
+[`reproducibility/thesis/README.md`](reproducibility/thesis/README.md).
+They run from a repository clone and are excluded from the PyPI distributions.
+
 ## Citation
 
 Please cite the DOI shown above. For exact reproducibility, cite the archived
