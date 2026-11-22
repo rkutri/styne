@@ -271,7 +271,14 @@ def run(chain: LogisticChain, directory, identity, backendName="jax"):
         if runners[key] is not None:
             trajectory = runners[key](parameter, rng)
             parameter, rng = trajectory.final, trajectory.rng
-            outcome = int(np.asarray(trajectory.sums["accepted"]))
+            # A Mixture reports its sums per component, so its chains add
+            # the components' counts.
+            stepSums = trajectory.sums
+            if "accepted" in stepSums:
+                outcome = int(np.asarray(stepSums["accepted"]))
+            else:
+                outcome = int(sum(np.asarray(part["accepted"])
+                                  for part in stepSums["components"]))
             values = None if burning else np.asarray(trajectory.readouts)
         else:
             parameter, rng, outcome, values = stepped(
