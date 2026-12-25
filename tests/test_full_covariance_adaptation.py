@@ -166,7 +166,7 @@ def test_invalid_settings_are_rejected(settings):
         FullCovarianceAdaptation(**settings)
 
 
-def test_non_mrw_proposals_and_batched_observations_are_rejected():
+def test_unsupported_proposals_and_batched_observations_are_rejected():
     backend = get_backend('numpy')
     strategy = FullCovarianceAdaptation()
     with pytest.raises(TypeError, match='MRW proposal'):

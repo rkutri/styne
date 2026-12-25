@@ -71,9 +71,9 @@ adapting a nested inner chain needs a separate correctness argument.
 ### Running an adaptive sampler
 
 Assign the strategy to `sampler.adaptation` or `factory.adaptation`.
-`RobbinsMonroAdaptation` in `styne.utility` adjusts IID MRW variance or pCN beta
-from the mean acceptance across a batch. `stopAfter=1000` fixes the scale after
-1000 transitions; omitting it permits continued adaptation. Other strategies
+`RobbinsMonroAdaptation` in `styne.utility` adjusts IID MRW variance, pCN beta
+or MALA step size from the mean acceptance across a batch. Set `stopAfter=1000`
+to fix the scale after 1000 transitions or omit it to keep adapting. Other strategies
 may update periodically or conditionally. Convergence requires conditions on
 the chosen rule; stabilising settings alone do not establish it.
 
@@ -185,8 +185,9 @@ factorisation when its covariance changes.
 
 ### Periodic full covariance adaptation
 
-`FullCovarianceAdaptation` in `styne.utility` updates the full proposal
-covariance of a single MRW chain:
+`FullCovarianceAdaptation` in `styne.utility` learns the covariance of a
+single MRW or MALA chain. For example, an MRW can continue learning across
+two runs before freezing its proposal.
 
 ```python
 from styne.utility import FullCovarianceAdaptation
@@ -225,6 +226,36 @@ can turn branch selection into evaluation of both branches.
 
 See [the full covariance example](../examples/06_fullcovariance.py). Run a
 short check with `python examples/06_fullcovariance.py --backend jax --smoke`.
+
+### MALA step size and preconditioner
+
+For step size `h`, preconditioner `C` and log target gradient `g(x)`, MALA
+draws a Gaussian proposal with mean `x + h² C g(x) / 2` and covariance
+`h² C`. The forward and reverse densities use the same settings. The
+adaptation rule prepares new settings only after the acceptance decision.
+
+The following rules in `styne.utility` can each be used on their own.
+
+| Rule | Quantity updated |
+| --- | --- |
+| `RobbinsMonroAdaptation(targetAcceptance=0.574)` | Step size `h` |
+| `FullCovarianceAdaptation(interval=25, nugget=1e-6)` | Sample covariance + `nugget I` |
+| `MALAFisherAdaptation(interval=25, damping=10.0)` | Inverse regularised score moment |
+
+Both matrix rules start from the identity for ordinary MALA and leave `h`
+unchanged. They use a single chain and count repeated positions on rejection.
+The Fisher rule selects the retained gradient from the two gradients already
+evaluated by MALA. After `n` transitions it estimates the precision as
+`(damping I + sum_i g(x_i) g(x_i)^T) / n`. The rule factors this matrix only
+at the requested interval and applies its inverse through triangular solves.
+This is the direct estimate in [Titsias (2023)](https://arxiv.org/abs/2305.14442),
+Section 4, equations (8)–(9).
+
+The [binomial regression notebook](../examples/08_binomial_mala.ipynb)
+combines step-size tuning with each matrix rule. It calls
+`fixed = sampler.freeze_adaptation()` after warm-up, then runs
+`fixed.run(nSamples, sampler.lastState)` with both settings fixed.
+The original sampler can still continue adapting.
 
 ### Matrix validation and nuggets
 

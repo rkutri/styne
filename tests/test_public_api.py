@@ -76,7 +76,7 @@ EXPECTED_EXPORTS = {
         "integrated_autocorrelation", "multichain_ess_per_iter",
         "RWTunerConfig", "LangevinTunerConfig", "MRWTuner", "MALATuner",
         "PCNTuner", "PMALATuner", "infer_init", "RobbinsMonroAdaptation",
-        "FullCovarianceAdaptation",
+        "FullCovarianceAdaptation", "MALAFisherAdaptation",
         "LogScalingWrapper",
         "ProductWrapper", "NotPositiveDefinite", "bisection", "NullProgress",
         "TqdmProgress", "make_reporter",

@@ -4,6 +4,7 @@ from typing import Any, NamedTuple
 
 import numpy as np
 import pytest
+from scipy.stats import multivariate_normal
 
 from styne.backend import get_backend, infer_backend
 from styne.mcmc import Adaptation, NoAdaptation
@@ -14,10 +15,14 @@ from styne.mcmc.diagnostics import AcceptanceRateDiagnostics, DummyDiagnostics
 from styne.mcmc.method.mala import MALAProposal, MetropolisAdjustedLangevinAlgorithm
 from styne.mcmc.method.mrw import MRWFactory, MRWProposal
 from styne.parameter import Vector
-from styne.statistics import DiagonalCovarianceMatrix, Gaussian, IIDCovarianceMatrix
+from styne.statistics import (
+    DenseCovarianceMatrix, DiagonalCovarianceMatrix, Gaussian, IIDCovarianceMatrix,
+)
 from styne.statistics.radonnikodym import RadonNikodym
 from styne.statistics.interface import DensityInterface
-from styne.utility import RobbinsMonroAdaptation
+from styne.utility import (
+    FullCovarianceAdaptation, MALAFisherAdaptation, RobbinsMonroAdaptation,
+)
 
 
 CovarianceAdaptation = import_module('examples.05_adaptation').CovarianceAdaptation
@@ -220,6 +225,80 @@ def test_robbins_monro_reaches_target_acceptance():
     frozen.diagnostics = AcceptanceRateDiagnostics()
     frozen.run(4000, sampler.lastState)
     assert frozen.diagnostics.global_acceptance_rate() == pytest.approx(0.3, abs=0.05)
+
+
+def test_mala_covariance_enters_both_gaussian_directions():
+    x = np.array([0.4, -0.2])
+    matrix = np.array([[2.0, 0.6], [0.6, 1.0]])
+    h = 0.7
+    proposal = MALAProposal(2, h, lambda state: -state.coordinate)
+    proposal = proposal.with_covariance(DenseCovarianceMatrix(matrix))
+    record, _ = proposal.propose(Vector(x), np.random.default_rng(7))
+    y = record.proposed.parameter.coordinate
+    drift = np.eye(2) - 0.5 * h**2 * matrix
+    noise = np.random.default_rng(7).standard_normal(2)
+    np.testing.assert_allclose(y, drift @ x + h * np.linalg.cholesky(matrix) @ noise)
+    forward = multivariate_normal.logpdf(y, mean=drift @ x, cov=h**2 * matrix)
+    reverse = multivariate_normal.logpdf(x, mean=drift @ y, cov=h**2 * matrix)
+    assert record.auxiliary['logCorrection'] == pytest.approx(reverse - forward)
+
+
+@pytest.mark.parametrize('rule', [
+    FullCovarianceAdaptation(interval=3, nugget=0.1),
+    MALAFisherAdaptation(interval=3, damping=0.1),
+])
+def test_mala_freezes_last_scheduled_matrix_including_rejections(rule):
+    start = Vector(np.array([0.4, -0.2]))
+    variance = np.array([1.0, 2.0])
+    target = Gaussian(DiagonalCovarianceMatrix(variance), Vector(np.zeros(2))).density
+    sampler = MetropolisAdjustedLangevinAlgorithm(
+        target, 1.5, DummyDiagnostics(), adaptation=rule,
+        gradient=target.evaluate_log_gradient, rng=np.random.default_rng(2),
+    )
+    sampler.run(2, start)
+    np.testing.assert_allclose(sampler.proposal.covariance.to_cholesky(), np.eye(2))
+    sampler.continue_run(2)
+    retained = np.stack(sampler.chain.trajectory[1:4])
+    np.testing.assert_array_equal(retained[0], retained[1])
+    if isinstance(rule, MALAFisherAdaptation):
+        scores = -retained / variance
+        expected = 3 * np.linalg.inv(0.1 * np.eye(2) + scores.T @ scores)
+    else:
+        expected = np.cov(retained, rowvar=False) + 0.1 * np.eye(2)
+    fixed = sampler.freeze_adaptation()
+    factor = fixed.proposal.covariance.to_cholesky()
+    np.testing.assert_allclose(factor @ factor.T, expected)
+    assert fixed.proposal.stepSize == 1.5
+
+
+def test_robbins_monro_adapts_mala_step_size(backend):
+    reference, start = random_walk(backend)
+    sampler = MetropolisAdjustedLangevinAlgorithm(
+        reference.target, 0.5, DummyDiagnostics(),
+        gradient=reference.target.evaluate_log_gradient,
+        adaptation=RobbinsMonroAdaptation(targetAcceptance=0.574, offset=0, decay=1),
+    )
+    state, record, _ = sampler.step(sampler.initial_state(start), backend.random_state(9))
+    expected = 0.5 * np.exp(float(np.asarray(record.outcome)) - 0.574)
+    np.testing.assert_allclose(sampler.proposal_at(state).stepSize, expected, rtol=1e-6)
+    assert sampler.proposal.stepSize == 0.5
+
+
+def test_compiled_mala_carries_fisher_scores_across_runs():
+    pytest.importorskip('jax')
+    backend = get_backend('jax')
+    reference, start = random_walk(backend)
+    sampler = MetropolisAdjustedLangevinAlgorithm(
+        reference.target, 0.5, DummyDiagnostics(),
+        adaptation=MALAFisherAdaptation(interval=3, damping=1.0),
+    )
+    execute = sampler.compiled_trajectory(2)
+    first = execute(start, backend.random_state(13))
+    second = execute(first.finalState, first.rng)
+    retained = np.concatenate([first.coordinates, second.coordinates])[:3]
+    expected = (np.eye(2) + retained.T @ retained) / 3
+    fixed = sampler.freeze_adaptation(second.finalState, second.rng)
+    np.testing.assert_allclose(fixed.proposal.covariance.precision, expected, atol=1e-6)
 
 
 class MALAScaleState(NamedTuple):

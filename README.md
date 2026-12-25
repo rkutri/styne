@@ -88,6 +88,11 @@ python examples/01_quickstart.py --backend numpy --smoke
 The NumPy/SciPy PDE example is in
 `examples_numpy/04_pde_inverse_problem.py`.
 
+The [binomial MALA notebook](examples/08_binomial_mala.ipynb) compares
+step-size tuning alone with full covariance and inverse Fisher adaptation
+for 3, 10 and 100 predictors. It uses the NumPy backend and requires
+Matplotlib, pandas and threadpoolctl in the Jupyter environment.
+
 ## Components
 
 - MRW, MALA, pCN, pMALA, MLDA, DART, and Gibbs samplers.
